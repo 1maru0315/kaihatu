@@ -1,6 +1,6 @@
 using UnityEngine;
 
-// CardView.cs ‚Ì switch (card.cardColor) ‚Åg‚í‚ê‚Ä‚¢‚é4F
+// CardView.cs ã® switch (card.cardColor) ã§ä½¿ã‚ã‚Œã¦ã„ã‚‹4è‰²
 public enum CardColor
 {
     Red,
@@ -9,18 +9,28 @@ public enum CardColor
     White
 }
 
-// ƒJ[ƒh1–‡•ª‚Ìƒf[ƒ^ (d—l‘ 3.2 / 3.4 €‹’)
-// ƒ_ƒ[ƒW‚ÍƒJ[ƒhŒÂ•Ê‚Ì”’l‚Å‚ÍŒˆ‚Ü‚ç‚¸AŠî‘bˆĞ—Í x ƒŠƒ“ƒNƒŒƒxƒ‹”{—¦A
-// ‚Ü‚½‚Í4˜A½‚ÌŒÅ’è‰Î—Í (20 / ‡‚Í40) ‚ÅŒˆ‚Ü‚é‚½‚ßApower/cost ‚Í‚½‚È‚¢B
-// UnityƒGƒfƒBƒ^‚Å ‰EƒNƒŠƒbƒN > Create > OVER-RUSH > Card Data ‚©‚çì¬B
+// ã‚«ãƒ¼ãƒ‰ç‰¹æ€§ (2026-12-02 ãƒãƒ©ãƒ³ã‚¹èª¿æ•´æ¡ˆH)
+// ãƒ‡ãƒƒã‚­æ§‹ç¯‰æ™‚ã« HandController ãŒã‚³ãƒ”ãƒ¼ã”ã¨ã«å‰²ã‚Šå½“ã¦ã‚‹ (ã‚¢ã‚»ãƒƒãƒˆå´ã¯æŒãŸãªã„)
+public enum CardTrait
+{
+    None,   // ç‰¹æ€§ãªã—
+    Heavy,  // é‡æ’ƒ: ãƒ€ãƒ¡ãƒ¼ã‚¸ x2ã€ãã®ä»£ã‚ã‚Š GCD +0.5ç§’
+    Rapid,  // é€£æ’ƒ: ãƒ€ãƒ¡ãƒ¼ã‚¸ x0.6ã€ãã®ä»£ã‚ã‚Š GCD 0.2ç§’
+    Time    // æ™‚èª­ã¿: åˆ‡ã‚‹ã¨æ•µã®æ¬¡ã®æ”»æ’ƒã‚’ 2ç§’ é…ã‚‰ã›ã‚‹
+}
+
+// ã‚«ãƒ¼ãƒ‰1æšåˆ†ã®ãƒ‡ãƒ¼ã‚¿ (ä»•æ§˜æ›¸ 3.2 / 3.4 æº–æ‹ )
+// ãƒ€ãƒ¡ãƒ¼ã‚¸ã¯ã‚«ãƒ¼ãƒ‰å€‹åˆ¥ã®æ•°å€¤ã§ã¯æ±ºã¾ã‚‰ãšã€åŸºç¤å¨åŠ› x ãƒªãƒ³ã‚¯ãƒ¬ãƒ™ãƒ«å€ç‡ã€
+// ã¾ãŸã¯4é€£é–æ™‚ã®å›ºå®šç«åŠ› (20 / âˆã¯40) ã§æ±ºã¾ã‚‹ãŸã‚ã€power/cost ã¯æŒãŸãªã„ã€‚
+// Unityã‚¨ãƒ‡ã‚£ã‚¿ã§ å³ã‚¯ãƒªãƒƒã‚¯ > Create > OVER-RUSH > Card Data ã‹ã‚‰ä½œæˆã€‚
 [CreateAssetMenu(fileName = "NewCard", menuName = "OVER-RUSH/Card Data")]
 public class CardData : ScriptableObject
 {
-    [Header("•\¦ (CardView‚ªQÆ)")]
+    [Header("è¡¨ç¤º (CardViewãŒå‚ç…§)")]
     public CardColor cardColor;
     public bool isLinkCard;
 
-    [Header("Šî–{î•ñ")]
+    [Header("åŸºæœ¬æƒ…å ±")]
     public string cardName = "New Card";
 
     [TextArea]
