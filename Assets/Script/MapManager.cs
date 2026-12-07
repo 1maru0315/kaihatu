@@ -6,18 +6,22 @@ using UnityEngine.UI;
 
 // ============================================================
 // OVER-RUSH BOARD RPG マップ (仕様書 2章準拠)
-// - 7列(ステップ0〜6) x 3レーンのノードツリー。全13ノード。
+// - 9列(ステップ0〜8) x 3レーンのノードツリー。全15ノード。
 //   列番号は仕様書本文の「ステップ0〜6」に合わせた。
 //   ノード表の 1〜7 表記とのずれは、ここでは0始まりに統一した。
 // - 1手番で必ず1列先へ進む。隣接レーン(上下1つまで)への移動可。
 // - 戦闘ノード: BattleManager.StartBattle(敵名, HP, 制限時間)を呼ぶ。
 //   Bonus Time は BattleManager が自動で加算する (仕様 2.4)。
 // - 施設/宝箱/泉ノード: クリックした瞬間に効果を適用して進む。
-//   鍛冶屋 基礎+8 / 祠 基礎+10 / 宝箱 Bonus+2.5s・装飾品+1 /
-//   命の泉 +2.0s / 大霊泉 +3.0s。
-// - 勝利報酬モーダルは BattleManager.OnVictory で自動表示される
-//   ため、マップ復帰は「マップに戻る」ボタンで行う。報酬を選んで
-//   パネルを閉じてから押すこと。先に押すと報酬が選べなくなるので注意。
+//   ノード専門化 (2026-12-04): ショップで買えない効果に寄せた。
+//   宝箱 = 装飾品 + 45G / 鍛冶屋 = カード強化1回無料 /
+//   祠 = 次の戦闘だけ全ダメージ+25% / 命の泉 = HP+30 /
+//   大霊泉 = HP+40 回復 + 最大HP+10。
+// - 戦闘勝利では報酬を選ばない。ノードごとに決まったゴールドが
+//   自動で入る (2026-12-04 ショップ制)。ショップは常時開けるのでは
+//   なく、要所 (列3と、灼熱竜の後の列7) の「行商人の店」ノードに置く
+//   (2026-12-07)。そのノードに進むと店が開き、現在地の間は再び
+//   開ける。マップ復帰は戦闘画面の「マップに戻る」ボタン。
 //   敗北時は同じノードに留まり、マップに戻って再挑戦できる。
 // - 既存スクリプトの変更は不要。ただし BattleManager の
 //   autoStartOnStart は OFFにすること。ONのままだとシーン開始時に
@@ -28,7 +32,7 @@ using UnityEngine.UI;
 // ============================================================
 public class MapManager : MonoBehaviour
 {
-    public enum NodeKind { Start, Battle, Chest, Spring, Facility }
+    public enum NodeKind { Start, Battle, Chest, Spring, Facility, Shop }
 
     [System.Serializable]
     private class NodeDef
@@ -45,11 +49,16 @@ public class MapManager : MonoBehaviour
         public int enemyCount;  // 戦闘: 連戦の体数
         public int attackDamage;   // 戦闘: 敵の攻撃ダメージ (案N)
         public float attackInterval; // 戦闘: 敵の攻撃間隔 (秒)
+        public int goldReward;  // 戦闘: 勝利時に得るゴールド / 宝箱: 開けた時に得るゴールド
+        public bool freeUpgrade;    // 鍛冶屋: カード強化1回無料
+        public bool blessNextBattle; // 祠: 次の戦闘だけ全ダメージ+25%
+        public int maxHpBonus;      // 大霊泉: 最大HPの恒久増加
 
         public NodeDef(int id, string nodeName, int column, int row, NodeKind kind,
             int enemyHp = 0, bool isBoss = false,
             int baseBonus = 0, int healAmount = 0, int enemyCount = 3,
-            int attackDamage = 0, float attackInterval = 5f)
+            int attackDamage = 0, float attackInterval = 5f, int goldReward = 0,
+            bool freeUpgrade = false, bool blessNextBattle = false, int maxHpBonus = 0)
         {
             this.id = id;
             this.nodeName = nodeName;
@@ -63,6 +72,10 @@ public class MapManager : MonoBehaviour
             this.enemyCount = enemyCount;
             this.attackDamage = attackDamage;
             this.attackInterval = attackInterval;
+            this.goldReward = goldReward;
+            this.freeUpgrade = freeUpgrade;
+            this.blessNextBattle = blessNextBattle;
+            this.maxHpBonus = maxHpBonus;
         }
     }
 
@@ -70,40 +83,45 @@ public class MapManager : MonoBehaviour
     private static readonly NodeDef[] nodes = new NodeDef[]
     {
         new NodeDef(0,  "START",      0, 1, NodeKind.Start),
-        new NodeDef(1,  "スライム",    1, 1, NodeKind.Battle, 200, attackDamage: 4, attackInterval: 5.0f),
-        new NodeDef(2,  "赤衛兵",      2, 0, NodeKind.Battle, 400, attackDamage: 6, attackInterval: 4.5f),
-        new NodeDef(3,  "要塞ゴーレム", 3, 0, NodeKind.Battle, 800, attackDamage: 10, attackInterval: 5.0f),
-        new NodeDef(4,  "戦士の祠",    4, 0, NodeKind.Facility, baseBonus: 10),
-        new NodeDef(5,  "古の宝箱",    2, 1, NodeKind.Chest, healAmount: 20),
-        new NodeDef(6,  "鍛冶屋",      3, 1, NodeKind.Facility, baseBonus: 8),
-        new NodeDef(7,  "怪力ゴブリン", 4, 1, NodeKind.Battle, 700, attackDamage: 7, attackInterval: 3.5f),
+        new NodeDef(1,  "スライム",    1, 1, NodeKind.Battle, 200, attackDamage: 4, attackInterval: 5.0f, goldReward: 70),
+        new NodeDef(2,  "赤衛兵",      2, 0, NodeKind.Battle, 400, attackDamage: 6, attackInterval: 4.5f, goldReward: 85),
+        new NodeDef(3,  "要塞ゴーレム", 4, 0, NodeKind.Battle, 800, attackDamage: 10, attackInterval: 5.0f, goldReward: 105),
+        new NodeDef(4,  "戦士の祠",    5, 0, NodeKind.Facility, blessNextBattle: true),
+        new NodeDef(5,  "古の宝箱",    2, 1, NodeKind.Chest, goldReward: 45),
+        new NodeDef(6,  "鍛冶屋",      4, 1, NodeKind.Facility, freeUpgrade: true),
+        new NodeDef(7,  "怪力ゴブリン", 5, 1, NodeKind.Battle, 700, attackDamage: 7, attackInterval: 3.5f, goldReward: 95),
         new NodeDef(8,  "命の泉",      2, 2, NodeKind.Spring, healAmount: 30),
-        new NodeDef(9,  "時の宝箱",    3, 2, NodeKind.Chest, healAmount: 20),
-        new NodeDef(10, "大霊泉",      4, 2, NodeKind.Spring, healAmount: 50),
-        new NodeDef(11, "灼熱竜",      5, 1, NodeKind.Battle, 1600, attackDamage: 9, attackInterval: 4.0f),
-        new NodeDef(12, "魔王",        6, 1, NodeKind.Battle, 2500, isBoss: true, attackDamage: 12, attackInterval: 4.0f),
+        new NodeDef(9,  "時の宝箱",    4, 2, NodeKind.Chest, goldReward: 45),
+        new NodeDef(10, "大霊泉",      5, 2, NodeKind.Spring, healAmount: 40, maxHpBonus: 10),
+        new NodeDef(11, "灼熱竜",      6, 1, NodeKind.Battle, 1600, attackDamage: 9, attackInterval: 4.0f, goldReward: 130),
+        new NodeDef(12, "魔王",        8, 1, NodeKind.Battle, 2500, isBoss: true, attackDamage: 12, attackInterval: 4.0f),
+        new NodeDef(13, "行商人の店",  3, 1, NodeKind.Shop),
+        new NodeDef(14, "行商人の店",  7, 1, NodeKind.Shop),
     };
 
     [Header("マップ / 戦闘の切り替え (両方とも割り当てる)")]
     [SerializeField] private GameObject mapRoot;    // ノードボタン類の親
     [SerializeField] private GameObject battleRoot; // 戦闘Canvas / 手札類の親
 
-    [Header("ノードボタン (ID順 0〜12 に並べる)")]
-    [SerializeField] private Button[] nodeButtons = new Button[13];
+    [Header("ノードボタン (ID順 0〜14 に並べる)")]
+    [SerializeField] private Button[] nodeButtons = new Button[15];
 
     [Header("表示 (任意: 割り当てたものだけ動く)")]
     [SerializeField] private TextMeshProUGUI[] nodeLabels; // ID順。未割り当て可
     [SerializeField] private TextMeshProUGUI statusBaseDamageText;
     [SerializeField] private TextMeshProUGUI statusBonusTimeText;
     [SerializeField] private TextMeshProUGUI statusRelicText;
+    [SerializeField] private TextMeshProUGUI relicListText; // 所持装飾品と効果の一覧 (任意)
     [SerializeField] private TextMeshProUGUI currentNodeText;
     [SerializeField] private TextMeshProUGUI clearText; // 魔王撃破時に表示
 
     [Header("戦闘画面のボタン")]
     [SerializeField] private Button returnToMapButton; // 勝利/敗北後に押せる
 
+
     private BattleManager bm;
     private RewardModal rewardModal;
+    private HandController handController;
 
     private int currentNodeId = 0;
     private readonly HashSet<int> visited = new HashSet<int>();
@@ -118,6 +136,7 @@ public class MapManager : MonoBehaviour
         bm = BattleManager.Instance;
         if (bm == null) bm = FindAnyObjectByType<BattleManager>();
         rewardModal = FindAnyObjectByType<RewardModal>();
+        handController = FindAnyObjectByType<HandController>();
 
         if (bm == null)
         {
@@ -140,6 +159,8 @@ public class MapManager : MonoBehaviour
             returnToMapButton.interactable = false;
             returnToMapButton.onClick.AddListener(ReturnToMap);
         }
+
+        if (rewardModal != null) rewardModal.OnClosed += RefreshStatus;
 
         if (clearText != null) clearText.gameObject.SetActive(false);
 
@@ -166,6 +187,13 @@ public class MapManager : MonoBehaviour
             bm.OnDefeat -= HandleDefeat;
         }
         if (returnToMapButton != null) returnToMapButton.onClick.RemoveListener(ReturnToMap);
+        if (rewardModal != null) rewardModal.OnClosed -= RefreshStatus;
+    }
+
+    // 行商人の店ノード用 (到着時と、現在地で再び押したときに開く)
+    public void OpenShop()
+    {
+        if (rewardModal != null) rewardModal.OpenShop();
     }
 
     // 進めるノードか: 次の列・隣接レーン以内・未訪問 (仕様 2.2)
@@ -184,17 +212,28 @@ public class MapManager : MonoBehaviour
         {
             NodeDef node = nodes[i];
             if (i < nodeButtons.Length && nodeButtons[i] != null)
-                nodeButtons[i].interactable = IsReachable(node);
+                nodeButtons[i].interactable = IsReachable(node)
+                    || (node.kind == NodeKind.Shop && node.id == currentNodeId);
 
             if (nodeLabels != null && i < nodeLabels.Length && nodeLabels[i] != null)
             {
                 string label = node.nodeName;
                 if (node.kind == NodeKind.Battle)
-                    label += $"\nHP {node.enemyHp}×{node.enemyCount}体";
+                    label += $"\nHP {node.enemyHp}×{node.enemyCount}体 / {node.goldReward}G";
+                else if (node.kind == NodeKind.Facility && node.freeUpgrade)
+                    label += "\nカード強化 無料";
+                else if (node.kind == NodeKind.Facility && node.blessNextBattle)
+                    label += "\n次の戦闘 ダメージ+25%";
                 else if (node.kind == NodeKind.Facility)
                     label += $"\n基礎+{node.baseBonus}";
-                else if (node.kind == NodeKind.Chest || node.kind == NodeKind.Spring)
+                else if (node.kind == NodeKind.Chest)
+                    label += $"\n装飾品 + {node.goldReward}G";
+                else if (node.kind == NodeKind.Spring && node.maxHpBonus > 0)
+                    label += $"\nHP+{node.healAmount} / 最大HP+{node.maxHpBonus}";
+                else if (node.kind == NodeKind.Spring)
                     label += $"\nHP+{node.healAmount} 回復";
+                else if (node.kind == NodeKind.Shop)
+                    label += "\nショップ";
                 if (visited.Contains(node.id)) label += " ✓";
                 nodeLabels[i].text = label;
             }
@@ -205,12 +244,27 @@ public class MapManager : MonoBehaviour
     {
         if (bm == null) return;
         if (statusBaseDamageText != null)
-            statusBaseDamageText.text = $"基礎威力 {bm.BaseDamage}";
+            statusBaseDamageText.text = $"Lv{bm.Level} / 基礎威力 {bm.BaseDamage}";
         // 欄の名前は旧仕様のまま (シーンの割り当てを壊さないため)、中身はプレイヤーHP表示
         if (statusBonusTimeText != null)
             statusBonusTimeText.text = $"HP {bm.PlayerHp}/{bm.PlayerMaxHp}";
         if (statusRelicText != null)
-            statusRelicText.text = $"装飾品 {bm.RelicCount}個";
+            statusRelicText.text = $"装飾品 {bm.RelicCount}個 / {bm.Gold}G";
+        if (relicListText != null)
+        {
+            var owned = bm.GetOwnedRelics();
+            if (owned.Count == 0)
+            {
+                relicListText.text = "装飾品：なし";
+            }
+            else
+            {
+                var lines = new List<string>();
+                foreach (RelicId relic in owned)
+                    lines.Add($"{BattleManager.GetRelicName(relic)}：{BattleManager.GetRelicDescription(relic)}");
+                relicListText.text = string.Join("\n", lines);
+            }
+        }
         if (currentNodeText != null)
             currentNodeText.text = $"現在: {nodes[currentNodeId].nodeName}";
     }
@@ -218,6 +272,14 @@ public class MapManager : MonoBehaviour
     private void OnNodeClicked(int id)
     {
         NodeDef node = nodes[id];
+
+        // 現在地のショップは再び開ける
+        if (node.kind == NodeKind.Shop && node.id == currentNodeId)
+        {
+            OpenShop();
+            return;
+        }
+
         if (!IsReachable(node)) return;
 
         if (node.kind == NodeKind.Battle)
@@ -226,21 +288,53 @@ public class MapManager : MonoBehaviour
             return;
         }
 
-        // 施設/宝箱/泉はその場で効果を適用して進む (仕様 2.3)
+        // ショップノード: 進んで店を開く
+        if (node.kind == NodeKind.Shop)
+        {
+            visited.Add(node.id);
+            currentNodeId = node.id;
+            RefreshMap();
+            RefreshStatus();
+            OpenShop();
+            return;
+        }
+
+        // 施設/宝箱/泉はその場で効果を適用して進む (仕様 2.3 / ノード専門化)
         switch (node.kind)
         {
             case NodeKind.Facility:
-                bm.AddBaseDamage(node.baseBonus);
-                Debug.Log($"[Map] {node.nodeName}: 基礎威力 +{node.baseBonus} -> {bm.BaseDamage}");
+                if (node.freeUpgrade)
+                {
+                    // 鍛冶屋: カード強化1回無料 (ショップでは45G)
+                    string result = handController != null ? handController.UpgradeRandomCard() : null;
+                    Debug.Log($"[Map] {node.nodeName}: カード強化無料 -> {result ?? "強化できるカードがありません"}");
+                }
+                else if (node.blessNextBattle)
+                {
+                    // 戦士の祠: 次の戦闘だけ全ダメージ+25%
+                    bm.BlessNextBattle();
+                    Debug.Log($"[Map] {node.nodeName}: 戦士の祝福を得た (次の戦闘 ダメージ+25%)");
+                }
+                else
+                {
+                    bm.AddBaseDamage(node.baseBonus);
+                    Debug.Log($"[Map] {node.nodeName}: 基礎威力 +{node.baseBonus} -> {bm.BaseDamage}");
+                }
                 break;
             case NodeKind.Chest:
-                bm.AddRelic(1);
-                bm.HealPlayer(node.healAmount);
-                Debug.Log($"[Map] {node.nodeName}: 装飾品 {bm.RelicCount}個, HP +{node.healAmount} 回復");
+                // 宝箱: 装飾品 + ゴールド (回復は泉の専門にした)
+                RelicId? relic = bm.GrantRandomRelic();
+                bm.AddGold(node.goldReward);
+                if (relic.HasValue)
+                    Debug.Log($"[Map] {node.nodeName}: 装飾品「{BattleManager.GetRelicName(relic.Value)}」獲得 ({BattleManager.GetRelicDescription(relic.Value)}), +{node.goldReward}G");
+                else
+                    Debug.Log($"[Map] {node.nodeName}: 装飾品は全て所持済み, +{node.goldReward}G");
                 break;
             case NodeKind.Spring:
+                if (node.maxHpBonus > 0) bm.AddMaxHp(node.maxHpBonus);
                 bm.HealPlayer(node.healAmount);
-                Debug.Log($"[Map] {node.nodeName}: HP +{node.healAmount} 回復");
+                Debug.Log($"[Map] {node.nodeName}: HP +{node.healAmount} 回復" +
+                    (node.maxHpBonus > 0 ? $", 最大HP +{node.maxHpBonus} -> {bm.PlayerMaxHp}" : ""));
                 break;
         }
 
@@ -254,9 +348,6 @@ public class MapManager : MonoBehaviour
     {
         pendingBattleNodeId = node.id;
         pendingBattleWon = false;
-
-        // 魔王戦は報酬モーダルを出さない (仕様 3.1 / 3.7)
-        if (rewardModal != null) rewardModal.SetBossBattle(node.isBoss);
 
         if (mapRoot != null) mapRoot.SetActive(false);
         if (battleRoot != null) battleRoot.SetActive(true);
@@ -278,8 +369,15 @@ public class MapManager : MonoBehaviour
     {
         pendingBattleWon = true;
 
-        // ステージ勝利でプレイヤーHP +20 回復 (案N)
-        bm.HealPlayer(20);
+        // 勝利報酬はゴールド (ショップ制)。報酬の選択は行わない
+        if (pendingBattleNodeId >= 0 && nodes[pendingBattleNodeId].goldReward > 0)
+        {
+            bm.AddGold(nodes[pendingBattleNodeId].goldReward);
+            Debug.Log($"[Map] 勝利報酬: {nodes[pendingBattleNodeId].goldReward}G 獲得 (所持金 {bm.Gold}G)");
+        }
+
+        // ステージ勝利でプレイヤーHP回復 (案N。泉の加護の装飾品で +35 になる)
+        bm.HealPlayer(bm.VictoryHealAmount);
 
         if (pendingBattleNodeId >= 0 && nodes[pendingBattleNodeId].isBoss)
         {
@@ -292,8 +390,7 @@ public class MapManager : MonoBehaviour
             Debug.Log("[Map] 魔王撃破! クリア!");
         }
 
-        // 非ボス戦ではこのあと報酬モーダルが出る。
-        // 「マップに戻る」は報酬を選んで閉じてから押すこと。
+        // 勝利時はそのまま「マップに戻る」を押せる (報酬モーダルは出ない)
         if (returnToMapButton != null) returnToMapButton.interactable = true;
     }
 

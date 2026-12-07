@@ -1,6 +1,18 @@
 ﻿using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
+
+// 装飾品 (レリック, 2026-12-04 ローグライク強化A)
+// 宝箱からランダムに1つ獲得し、ラン中ずっと効果が続く
+public enum RelicId
+{
+    RedHeart,      // 赤の心臓: 赤カードのダメージ +20%
+    SwiftGear,     // 疾風の歯車: GCD -0.1秒
+    SpringBlessing,// 泉の加護: ステージ勝利の回復 20 -> 35
+    BloodPact,     // 血の契約: ODゲージ +50%、最大HP -15
+    WhiteSigil     // 白の紋章: 白カードを切ると OD +5
+}
 
 // ============================================================
 // OVER-RUSH BOARD RPG 戦闘コア (仕様書 3章準拠)
@@ -32,11 +44,61 @@ public static BattleManager Instance { get; private set;}
 
 [Header("プレイヤー (マップ側で保持する値, 仕様 2.4)")]
 [SerializeField] private int baseDamage = 5;
-[SerializeField] private int relicCount = 0;
 [SerializeField] private int playerMaxHp = 100;
 private int playerHp = 100;
+private readonly HashSet<RelicId> ownedRelics = new HashSet<RelicId>();
 public int PlayerHp => playerHp;
-public int PlayerMaxHp => playerMaxHp;
+public int PlayerMaxHp => Mathf.Max(10, playerMaxHp + (HasRelic(RelicId.BloodPact) ? -15 : 0));
+public bool HasRelic(RelicId relic) => ownedRelics.Contains(relic);
+public List<RelicId> GetOwnedRelics() => new List<RelicId>(ownedRelics);
+public int VictoryHealAmount => HasRelic(RelicId.SpringBlessing) ? 35 : 20;
+
+public static string GetRelicName(RelicId relic)
+{
+switch (relic)
+{
+case RelicId.RedHeart: return "赤の心臓";
+case RelicId.SwiftGear: return "疾風の歯車";
+case RelicId.SpringBlessing: return "泉の加護";
+case RelicId.BloodPact: return "血の契約";
+case RelicId.WhiteSigil: return "白の紋章";
+default: return relic.ToString();
+}
+}
+
+public static string GetRelicDescription(RelicId relic)
+{
+switch (relic)
+{
+case RelicId.RedHeart: return "赤カードのダメージ +20%";
+case RelicId.SwiftGear: return "GCD -0.1秒";
+case RelicId.SpringBlessing: return "ステージ勝利の回復が 20 -> 35";
+case RelicId.BloodPact: return "ODゲージ +50%、最大HP -15";
+case RelicId.WhiteSigil: return "白カードを切ると OD +5";
+default: return "";
+}
+}
+
+// 未所持の装飾品からランダムに1つ獲得する。全て所持済みなら null
+public RelicId? GrantRandomRelic()
+{
+var candidates = new List<RelicId>();
+foreach (RelicId relic in Enum.GetValues(typeof(RelicId)))
+{
+if (!ownedRelics.Contains(relic)) candidates.Add(relic);
+}
+if (candidates.Count == 0) return null;
+
+RelicId granted = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+ownedRelics.Add(granted);
+if (granted == RelicId.BloodPact)
+{
+playerHp = Mathf.Min(playerHp, PlayerMaxHp);
+OnPlayerHpChanged?.Invoke(playerHp, PlayerMaxHp);
+}
+Debug.Log($"[Battle] 装飾品獲得: {GetRelicName(granted)} ({GetRelicDescription(granted)})");
+return granted;
+}
 
 [Header("テスト用 敵設定 (マップ未接続時の自動開始用)")]
 [SerializeField] private bool autoStartOnStart = true;
@@ -101,7 +163,29 @@ public float OverdriveRatio => overdriveActive? (overdriveDuration > 0f? overdri
 
 // ---- プレイヤー状態 ----
 public int BaseDamage => baseDamage;
-public int RelicCount => relicCount;
+public int RelicCount => ownedRelics.Count;
+
+// ---- 通貨 (2026-12-04 ショップ制) ----
+// 戦闘勝利で獲得し、マップの行商人で使う
+private int gold;
+public int Gold => gold;
+
+public void AddGold(int amount)
+{
+if (amount <= 0) return;
+gold += amount;
+Debug.Log($"[Shop] ゴールド +{amount} -> {gold}G");
+OnGoldChanged?.Invoke(gold);
+}
+
+public bool TrySpendGold(int price)
+{
+if (price < 0 || gold < price) return false;
+gold -= price;
+Debug.Log($"[Shop] ゴールド -{price} -> {gold}G");
+OnGoldChanged?.Invoke(gold);
+return true;
+}
 
 // ---- 連鎖状態 (仕様 3.3) ----
 // LinkLevel: 1=Lv1, 2=Lv2, 3=Lv3, 4=LvMAX
@@ -142,6 +226,8 @@ public event Action<int> OnEnemyAttack; // 受けたダメージ
 public event Action OnOverdriveStarted;
 public event Action OnOverdriveEnded;
 public event Action<int> OnEnrageUp; // 新しい激昂Lv
+public event Action<int> OnGoldChanged; // 所持ゴールド
+public event Action<int, int> OnLevelUp; // レベル, 基礎威力
 
 private Coroutine battleRoutine;
 
@@ -202,17 +288,17 @@ public void DamagePlayer(int damage)
 {
 if (damage <= 0) return;
 playerHp = Mathf.Max(0, playerHp - damage);
-Debug.Log($"[Battle] 敵の攻撃! プレイヤーHP {playerHp}/{playerMaxHp} (-{damage})");
-OnPlayerHpChanged?.Invoke(playerHp, playerMaxHp);
+Debug.Log($"[Battle] 敵の攻撃! プレイヤーHP {playerHp}/{PlayerMaxHp} (-{damage})");
+OnPlayerHpChanged?.Invoke(playerHp, PlayerMaxHp);
 OnEnemyAttack?.Invoke(damage);
 }
 
 // プレイヤー回復 (ステージ勝利 +20 / 敗北して戻ると全回復)
 public void HealPlayer(int amount)
 {
-playerHp = Mathf.Min(playerMaxHp, playerHp + amount);
-Debug.Log($"[Battle] プレイヤーHP回復 -> {playerHp}/{playerMaxHp}");
-OnPlayerHpChanged?.Invoke(playerHp, playerMaxHp);
+playerHp = Mathf.Min(PlayerMaxHp, playerHp + amount);
+Debug.Log($"[Battle] プレイヤーHP回復 -> {playerHp}/{PlayerMaxHp}");
+OnPlayerHpChanged?.Invoke(playerHp, PlayerMaxHp);
 }
 
 // 単体戦闘 (テスト用)。マップ側は StartStage を使う
@@ -238,6 +324,11 @@ EnrageLevel = 0;
 overdriveGauge = 0f;
 overdriveActive = false;
 overdriveRemaining = 0f;
+
+// 祠の祝福はこの戦闘1回だけ有効 (開始時に消費する)
+blessActive = blessNextBattle;
+blessNextBattle = false;
+if (blessActive) Debug.Log("[Battle] 戦士の祝福が発動: 全ダメージ +25%");
 
 EnemyName = enemyName;
 EnemyMaxHp = ScaledEnemyHp(stageEnemyIndex);
@@ -347,7 +438,7 @@ return false;
 }
 
 // このカードを今切った場合のダメージ (予告表示用。状態は変えない)
-public int PredictDamage(CardData card, CardTrait trait = CardTrait.None)
+public int PredictDamage(CardData card, CardTrait trait = CardTrait.None, bool upgraded = false)
 {
 if (card == null) return 0;
 bool isFourth = WouldChain(card) && ChainPips == 3;
@@ -360,21 +451,24 @@ else
 {
 damage = Mathf.RoundToInt(baseDamage * LevelMultiplier);
 }
-return ApplyDamageModifiers(damage, trait);
+return ApplyDamageModifiers(damage, trait, upgraded, card);
 }
 
-// 特性とオーバードライブのダメージ倍率を適用する
-private int ApplyDamageModifiers(int damage, CardTrait trait)
+// 特性・強化・装飾品・オーバードライブのダメージ倍率を適用する
+private int ApplyDamageModifiers(int damage, CardTrait trait, bool upgraded, CardData card)
 {
-if (trait == CardTrait.Heavy) damage = Mathf.RoundToInt(damage * 2f);
-else if (trait == CardTrait.Rapid) damage = Mathf.RoundToInt(damage * 0.6f);
+if (trait == CardTrait.Heavy) damage = Mathf.RoundToInt(damage * (upgraded ? 2.5f : 2f));
+else if (trait == CardTrait.Rapid) damage = Mathf.RoundToInt(damage * (upgraded ? 0.8f : 0.6f));
+if (card != null && card.cardColor == CardColor.Red && HasRelic(RelicId.RedHeart))
+damage = Mathf.RoundToInt(damage * 1.2f);
+if (blessActive) damage = Mathf.RoundToInt(damage * 1.25f);
 if (overdriveActive) damage = Mathf.RoundToInt(damage * overdriveDamageMultiplier);
 return damage;
 }
 
 // カード使用。HandController.SelectSlot から呼ばれる。
 // 戻り値: 与えたダメージ。使用できなかった場合は -1。
-public int UseCard(CardData card, int slotIndex, CardTrait trait = CardTrait.None)
+public int UseCard(CardData card, int slotIndex, CardTrait trait = CardTrait.None, bool upgraded = false)
 {
 if (card == null) return -1;
 if (!IsBattleActive || IsBattleOver) return -1;
@@ -404,9 +498,9 @@ ChainPips = 1;
 else
 {
 ChainPips++;
-// 白で繋いだ場合: 連鎖色は維持する。
-// ただし連鎖色が白のときは、次に切った色を連鎖色として採用する。
-if (ChainColor == CardColor.White && card.cardColor!= CardColor.White)
+// 白は万能の橋: 直前のカードが白なら、次に切った色が新しい連鎖色になる。
+// (例: 青→白→赤 で連鎖が続き、連鎖色は赤に切り替わる)
+if (lastCardWasWhite && card.cardColor!= CardColor.White)
 {
 ChainColor = card.cardColor;
 }
@@ -430,22 +524,25 @@ damage = Mathf.RoundToInt(baseDamage * LevelMultiplier);
 
 lastCardWasWhite = card.cardColor == CardColor.White;
 
-// 特性 (案H) とオーバードライブ (案A) の倍率を適用
-damage = ApplyDamageModifiers(damage, trait);
+// 特性・強化・装飾品 (案H / ローグライク強化) とオーバードライブ (案A) の倍率を適用
+damage = ApplyDamageModifiers(damage, trait, upgraded, card);
 
-// 時読み: 敵の次の攻撃を2秒遅らせる
+// 時読み: 敵の次の攻撃を遅らせる (強化版は3秒)
 if (trait == CardTrait.Time)
 {
-enemyAttackTimer = Mathf.Max(0f, enemyAttackTimer - 2.0f);
+enemyAttackTimer = Mathf.Max(0f, enemyAttackTimer - (upgraded ? 3f : 2f));
 }
 
 // 特大は敵の攻撃を中断する (案N)
 if (isBurst) enemyAttackTimer = 0f;
 
-// オーバードライブのゲージ蓄積 (案A)
+// オーバードライブのゲージ蓄積 (案A + 装飾品)
 if (!overdriveActive)
 {
-overdriveGauge = Mathf.Min(100f, overdriveGauge + (isBurst? 20f: 8f));
+float gain = isBurst ? 20f : 8f;
+if (HasRelic(RelicId.BloodPact)) gain *= 1.5f;
+if (card.cardColor == CardColor.White && HasRelic(RelicId.WhiteSigil)) gain += 5f;
+overdriveGauge = Mathf.Min(100f, overdriveGauge + gain);
 }
 
 EnemyHp = Mathf.Max(0, EnemyHp - damage);
@@ -456,15 +553,17 @@ OnDamageDealt?.Invoke(damage, isBurst, isLinkBurst);
 OnEnemyHpChanged?.Invoke(EnemyHp, EnemyMaxHp);
 OnChainChanged?.Invoke();
 
-// GCD: 特性で変動し、オーバードライブ中は半分になる
+// GCD: 特性で変動し、装飾品で短縮され、オーバードライブ中は半分になる
 float gcd = gcdDuration;
 if (trait == CardTrait.Heavy) gcd += 0.5f;
-else if (trait == CardTrait.Rapid) gcd = 0.2f;
+else if (trait == CardTrait.Rapid) gcd = upgraded ? 0.1f : 0.2f;
+if (HasRelic(RelicId.SwiftGear)) gcd = Mathf.Max(0.05f, gcd - 0.1f);
 if (overdriveActive) gcd *= 0.5f;
 gcdRemaining = gcd;
 
 if (EnemyHp <= 0)
 {
+OnEnemyDefeated();
 if (stageEnemyIndex < stageEnemyTotal) AdvanceToNextEnemy();
 else EndBattle(true);
 }
@@ -497,6 +596,20 @@ OnDefeat?.Invoke();
 }
 }
 
+// ---- レベルアップ (2026-12-07) ----
+// 敵を1体倒すごとにレベルが上がり、基礎威力 +2。火力成長は
+// ショップ購入ではなく撃破で得る (ショップはデッキ構築と生存用)。
+private int killCount;
+public int Level => 1 + killCount;
+
+private void OnEnemyDefeated()
+{
+killCount++;
+baseDamage += 2;
+Debug.Log($"[Battle] レベルアップ! Lv{Level} 基礎威力 {baseDamage}");
+OnLevelUp?.Invoke(Level, baseDamage);
+}
+
 // ---- マップ / 報酬からの恒久強化 (仕様 2.4 / 3.7) ----
 public void AddBaseDamage(int amount)
 {
@@ -504,8 +617,29 @@ baseDamage += amount;
 Debug.Log($"[Reward] 基礎威力 +{amount} -> {baseDamage}");
 }
 
+// 最大HPの恒久増加 (大霊泉。現在HPは増えないので、回復と組み合わせて使う)
+public void AddMaxHp(int amount)
+{
+playerMaxHp += amount;
+Debug.Log($"[Map] 最大HP +{amount} -> {PlayerMaxHp}");
+OnPlayerHpChanged?.Invoke(playerHp, PlayerMaxHp);
+}
+
+// ---- 戦士の祠の祝福 (2026-12-04 ノード専門化) ----
+// 次の戦闘1回だけ、全ダメージ +25%。StartStage で消費される
+private bool blessNextBattle;
+private bool blessActive;
+public bool IsBlessActive => blessActive;
+
+public void BlessNextBattle()
+{
+blessNextBattle = true;
+Debug.Log("[Map] 戦士の祝福: 次の戦闘は全ダメージ +25%");
+}
+
 public void AddRelic(int count = 1)
 {
-relicCount += count;
+// 互換用: 装飾品は GrantRandomRelic で実体を獲得する方式に移行した
+for (int i = 0; i < count; i++) GrantRandomRelic();
 }
 }

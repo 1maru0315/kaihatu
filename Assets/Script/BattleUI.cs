@@ -78,6 +78,7 @@ public class BattleUI : MonoBehaviour
         bm.OnEnemyAttack += HandleEnemyAttack;
         bm.OnOverdriveStarted += HandleOverdriveStarted;
         bm.OnEnrageUp += HandleEnrageUp;
+        bm.OnLevelUp += HandleLevelUp;
         if (odButton != null) odButton.onClick.AddListener(() => bm.TryActivateOverdrive());
 
         if (resultText != null) resultText.gameObject.SetActive(false);
@@ -101,6 +102,13 @@ public class BattleUI : MonoBehaviour
         bm.OnEnemyAttack -= HandleEnemyAttack;
         bm.OnOverdriveStarted -= HandleOverdriveStarted;
         bm.OnEnrageUp -= HandleEnrageUp;
+        bm.OnLevelUp -= HandleLevelUp;
+    }
+
+    private void HandleLevelUp(int level, int baseDamage)
+    {
+        ShowCenter($"LEVEL UP! Lv{level} 基礎威力 {baseDamage}", new Color(0.45f, 1f, 0.55f), 40);
+        if (baseDamageText != null) baseDamageText.text = $"Lv{level} / 基礎威力 {baseDamage}";
     }
 
     private void HandleEnrageUp(int level)
@@ -230,7 +238,7 @@ public class BattleUI : MonoBehaviour
         }
 
         if (linkLevelText != null) linkLevelText.text = bm.LinkLevelLabel;
-        if (baseDamageText != null) baseDamageText.text = $"基礎威力 {bm.BaseDamage}";
+        if (baseDamageText != null) baseDamageText.text = $"Lv{bm.Level} / 基礎威力 {bm.BaseDamage}";
     }
 
     private void HandleCountdownTick(int number)
