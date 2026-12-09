@@ -24,7 +24,7 @@ public enum RelicId
 //   その間はカードを切れない (連打対策のバランス調整 2026-11-30)
 // - ステージ連戦 (2026-11-30): 1ステージで複数体と連戦する。リンクレベルは
 //   体が替わっても持ち越し、連鎖Pips/連鎖色はリセット。敵HPは体ごとに
-//   x(1 + 0.25 x (体数-1)) と段階的に強くなる (1.0倍 / 1.25倍 / 1.5倍)
+//   0.5倍 / 1.0倍 / 1.5倍 (1体目は弱く、3体目は固い。2026-12-09)
 // - プレイヤーHP (2026-12-02 案N): 敵は一定間隔で攻撃してくる。HP0でも敗北。
 //   特大を当てると敵の攻撃タイマーがリセットされる (中断)。HPはランを通して
 //   保持され、ステージ勝利で +20 回復、敗北してマップに戻ると全回復する。
@@ -129,7 +129,7 @@ public bool IsBattleOver { get; private set;}
 public bool IsVictory { get; private set;}
 
 // ---- ステージ連戦 (2026-11-30) ----
-[SerializeField] private float stageHpStep = 0.25f; // 体ごとのHP増加率
+[SerializeField] private float stageHpStep = 0.25f; // 体ごとの攻撃力増加率 (HPは ScaledEnemyHp 参照)
 private int stageBaseHp;
 private int stageEnemyTotal = 1;
 private int stageEnemyIndex = 1;
@@ -354,10 +354,13 @@ OnEnemySpawned?.Invoke(stageEnemyIndex, stageEnemyTotal);
 battleRoutine = StartCoroutine(BattleFlow());
 }
 
-// 体ごとの敵HP: 1体目 x1.0, 2体目 x1.25, 3体目 x1.5 (stageHpStep で調整可)
+// 体ごとの敵HP: 1体目 x0.5 (弱い), 2体目 x1.0 (普通), 3体目 x1.5 (固い)
+// 例: スライム (基準200) は 100 / 200 / 300。単体戦 (魔王) は基準HPそのまま
 private int ScaledEnemyHp(int number)
 {
-return Mathf.Max(1, Mathf.RoundToInt(stageBaseHp * (1f + stageHpStep * (number - 1))));
+if (stageEnemyTotal <= 1) return Mathf.Max(1, stageBaseHp);
+float multiplier = 0.5f + 0.5f * (number - 1);
+return Mathf.Max(1, Mathf.RoundToInt(stageBaseHp * multiplier));
 }
 
 // 敵を倒したとき: 残りがいれば次の敵を出す。リンクレベルは持ち越し、

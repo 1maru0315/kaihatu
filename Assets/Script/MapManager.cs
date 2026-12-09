@@ -94,7 +94,7 @@ public class MapManager : MonoBehaviour
         new NodeDef(9,  "時の宝箱",    4, 2, NodeKind.Chest, goldReward: 45),
         new NodeDef(10, "大霊泉",      5, 2, NodeKind.Spring, healAmount: 40, maxHpBonus: 10),
         new NodeDef(11, "灼熱竜",      6, 1, NodeKind.Battle, 1600, attackDamage: 9, attackInterval: 4.0f, goldReward: 130),
-        new NodeDef(12, "魔王",        8, 1, NodeKind.Battle, 2500, isBoss: true, attackDamage: 12, attackInterval: 4.0f),
+        new NodeDef(12, "魔王",        8, 1, NodeKind.Battle, 10000, isBoss: true, attackDamage: 12, attackInterval: 4.0f, enemyCount: 1),
         new NodeDef(13, "行商人の店",  3, 1, NodeKind.Shop),
         new NodeDef(14, "行商人の店",  7, 1, NodeKind.Shop),
     };
@@ -118,10 +118,19 @@ public class MapManager : MonoBehaviour
     [Header("戦闘画面のボタン")]
     [SerializeField] private Button returnToMapButton; // 勝利/敗北後に押せる
 
+    [Header("デッキ確認ボタン (マップ画面と戦闘画面に1つずつ)")]
+    [SerializeField] private Button deckButtonMap;
+    [SerializeField] private Button deckButtonBattle;
+
 
     private BattleManager bm;
     private RewardModal rewardModal;
     private HandController handController;
+
+    // デッキ確認パネル (コードで生成する)
+    private GameObject deckPanel;
+    private TextMeshProUGUI deckTitleText;
+    private Transform deckGrid;
 
     private int currentNodeId = 0;
     private readonly HashSet<int> visited = new HashSet<int>();
@@ -161,6 +170,10 @@ public class MapManager : MonoBehaviour
         }
 
         if (rewardModal != null) rewardModal.OnClosed += RefreshStatus;
+
+        BuildDeckViewer();
+        if (deckButtonMap != null) deckButtonMap.onClick.AddListener(OpenDeckViewer);
+        if (deckButtonBattle != null) deckButtonBattle.onClick.AddListener(OpenDeckViewer);
 
         if (clearText != null) clearText.gameObject.SetActive(false);
 
@@ -421,5 +434,114 @@ public class MapManager : MonoBehaviour
 
         RefreshMap();
         RefreshStatus();
+    }
+
+    // ---- デッキ確認 (いつでも開ける。開いている間は時間を止める) ----
+    private void BuildDeckViewer()
+    {
+        if (mapRoot == null || mapRoot.transform.parent == null) return;
+        TMP_FontAsset font = statusRelicText != null ? statusRelicText.font
+            : (currentNodeText != null ? currentNodeText.font : null);
+
+        deckPanel = new GameObject("DeckPanel", typeof(RectTransform), typeof(Image));
+        deckPanel.transform.SetParent(mapRoot.transform.parent, false);
+        RectTransform panelRect = deckPanel.GetComponent<RectTransform>();
+        panelRect.anchorMin = Vector2.zero;
+        panelRect.anchorMax = Vector2.one;
+        panelRect.offsetMin = Vector2.zero;
+        panelRect.offsetMax = Vector2.zero;
+        deckPanel.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.85f);
+
+        deckTitleText = CreateDeckText(deckPanel.transform, font, 36);
+        RectTransform titleRect = deckTitleText.rectTransform;
+        titleRect.anchorMin = new Vector2(0.5f, 1f);
+        titleRect.anchorMax = new Vector2(0.5f, 1f);
+        titleRect.anchoredPosition = new Vector2(0f, -60f);
+        titleRect.sizeDelta = new Vector2(900f, 60f);
+
+        GameObject gridObject = new GameObject("DeckGrid", typeof(RectTransform), typeof(GridLayoutGroup));
+        gridObject.transform.SetParent(deckPanel.transform, false);
+        RectTransform gridRect = gridObject.GetComponent<RectTransform>();
+        gridRect.anchorMin = new Vector2(0.5f, 0.5f);
+        gridRect.anchorMax = new Vector2(0.5f, 0.5f);
+        gridRect.anchoredPosition = new Vector2(0f, 20f);
+        gridRect.sizeDelta = new Vector2(880f, 620f);
+        GridLayoutGroup grid = gridObject.GetComponent<GridLayoutGroup>();
+        grid.cellSize = new Vector2(280f, 64f);
+        grid.spacing = new Vector2(12f, 12f);
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 3;
+        grid.childAlignment = TextAnchor.UpperCenter;
+        deckGrid = gridObject.transform;
+
+        GameObject closeObject = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
+        closeObject.transform.SetParent(deckPanel.transform, false);
+        RectTransform closeRect = closeObject.GetComponent<RectTransform>();
+        closeRect.anchorMin = new Vector2(0.5f, 0f);
+        closeRect.anchorMax = new Vector2(0.5f, 0f);
+        closeRect.anchoredPosition = new Vector2(0f, 60f);
+        closeRect.sizeDelta = new Vector2(240f, 56f);
+        closeObject.GetComponent<Image>().color = new Color(0.25f, 0.25f, 0.3f, 1f);
+        TextMeshProUGUI closeText = CreateDeckText(closeObject.transform, font, 28);
+        RectTransform closeTextRect = closeText.rectTransform;
+        closeTextRect.anchorMin = Vector2.zero;
+        closeTextRect.anchorMax = Vector2.one;
+        closeTextRect.offsetMin = Vector2.zero;
+        closeTextRect.offsetMax = Vector2.zero;
+        closeText.text = "閉じる";
+        closeObject.GetComponent<Button>().onClick.AddListener(CloseDeckViewer);
+
+        deckPanel.SetActive(false);
+    }
+
+    private TextMeshProUGUI CreateDeckText(Transform parent, TMP_FontAsset font, int fontSize)
+    {
+        GameObject obj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+        obj.transform.SetParent(parent, false);
+        TextMeshProUGUI text = obj.GetComponent<TextMeshProUGUI>();
+        if (font != null) text.font = font;
+        text.fontSize = fontSize;
+        text.alignment = TextAlignmentOptions.Center;
+        text.color = Color.white;
+        return text;
+    }
+
+    private void OpenDeckViewer()
+    {
+        if (deckPanel == null || handController == null) return;
+        var descriptions = handController.GetDeckDescriptions();
+        var effects = handController.GetDeckEffectDescriptions();
+        if (deckTitleText != null) deckTitleText.text = $"デッキ（{descriptions.Count}枚）";
+
+        for (int i = deckGrid.childCount - 1; i >= 0; i--)
+            Destroy(deckGrid.GetChild(i).gameObject);
+
+        TMP_FontAsset font = statusRelicText != null ? statusRelicText.font
+            : (currentNodeText != null ? currentNodeText.font : null);
+        for (int i = 0; i < descriptions.Count; i++)
+        {
+            GameObject entry = new GameObject("DeckEntry", typeof(RectTransform), typeof(Image));
+            entry.transform.SetParent(deckGrid, false);
+            entry.GetComponent<Image>().color = new Color(0.2f, 0.2f, 0.25f, 1f);
+            // 効果はホバーで表示する
+            entry.AddComponent<CardHoverTooltip>().tooltipText = effects[i];
+            TextMeshProUGUI text = CreateDeckText(entry.transform, font, 26);
+            RectTransform textRect = text.rectTransform;
+            textRect.anchorMin = Vector2.zero;
+            textRect.anchorMax = Vector2.one;
+            textRect.offsetMin = Vector2.zero;
+            textRect.offsetMax = Vector2.zero;
+            text.text = descriptions[i];
+        }
+
+        deckPanel.SetActive(true);
+        deckPanel.transform.SetAsLastSibling();
+        Time.timeScale = 0f; // 戦闘中でも安全に見られるよう止める
+    }
+
+    private void CloseDeckViewer()
+    {
+        if (deckPanel != null) deckPanel.SetActive(false);
+        Time.timeScale = 1f;
     }
 }

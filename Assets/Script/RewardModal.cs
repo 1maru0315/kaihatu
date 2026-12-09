@@ -14,7 +14,7 @@ using UnityEngine.UI;
 //   1. HP回復 +30             … 35G (火力は撃破レベルアップで育つ)
 //   2. 白カード +2枚          … 35G
 //   3. カード追加 (提示1枚)   … 50G (買うたびに次の提示が抽選される)
-//   4. カード強化 (選んで1枚) … 45G (全て強化済みなら買えない)
+//   4. カード強化 (カードと特性を選ぶ) … 45G (全て強化済みなら買えない)
 //   5. カード削除 (選んで1枚) … 30G (デッキ8枚以下なら買えない)
 // - 買った後も店は開いたまま。閉じるボタンでいつでも店を出られる。
 //   店を閉じると OnClosed が発火し、MapManager がステータス表示を更新する。
@@ -60,7 +60,10 @@ public class RewardModal : MonoBehaviour
     private GameObject selectPanel;
     private TextMeshProUGUI selectTitleText;
     private Transform selectGrid;
+    private Button selectCancelButton;
     private bool selectingUpgrade;
+    private bool inChoiceStep; // 強化内容を選ぶ段階か
+    private int selectedCardIndex = -1;
 
     private void Start()
     {
@@ -224,12 +227,13 @@ public class RewardModal : MonoBehaviour
         selectGrid = gridObject.transform;
 
         Button cancel = CreateButton(selectPanel.transform, "キャンセル", font);
+        selectCancelButton = cancel;
         RectTransform cancelRect = cancel.GetComponent<RectTransform>();
         cancelRect.anchorMin = new Vector2(0.5f, 0f);
         cancelRect.anchorMax = new Vector2(0.5f, 0f);
         cancelRect.anchoredPosition = new Vector2(0f, 60f);
         cancelRect.sizeDelta = new Vector2(240f, 56f);
-        cancel.onClick.AddListener(() => selectPanel.SetActive(false));
+        cancel.onClick.AddListener(OnSelectCancel);
 
         selectPanel.SetActive(false);
     }
@@ -246,12 +250,12 @@ public class RewardModal : MonoBehaviour
         return text;
     }
 
-    private Button CreateButton(Transform parent, string label, TMP_FontAsset font)
+    private Button CreateButton(Transform parent, string label, TMP_FontAsset font, int fontSize = 28)
     {
         GameObject obj = new GameObject("Button", typeof(RectTransform), typeof(Image), typeof(Button));
         obj.transform.SetParent(parent, false);
         obj.GetComponent<Image>().color = new Color(0.25f, 0.25f, 0.3f, 1f);
-        TextMeshProUGUI text = CreateText(obj.transform, font, 28);
+        TextMeshProUGUI text = CreateText(obj.transform, font, fontSize);
         RectTransform textRect = text.rectTransform;
         textRect.anchorMin = Vector2.zero;
         textRect.anchorMax = Vector2.one;
@@ -265,6 +269,7 @@ public class RewardModal : MonoBehaviour
     {
         if (selectPanel == null || handController == null) return;
         selectingUpgrade = upgradeMode;
+        inChoiceStep = false;
         if (selectTitleText != null)
             selectTitleText.text = upgradeMode ? "強化するカードを選ぶ" : "削除するカードを選ぶ";
 
@@ -274,11 +279,13 @@ public class RewardModal : MonoBehaviour
         TMP_FontAsset font = addCardButtonText != null ? addCardButtonText.font
             : (titleText != null ? titleText.font : null);
         var descriptions = handController.GetDeckDescriptions();
+        var effects = handController.GetDeckEffectDescriptions();
         for (int i = 0; i < descriptions.Count; i++)
         {
             if (upgradeMode && !handController.CanUpgradeAt(i)) continue;
             int index = i;
             Button button = CreateButton(selectGrid, descriptions[i], font);
+            button.gameObject.AddComponent<CardHoverTooltip>().tooltipText = effects[i];
             button.onClick.AddListener(() => OnCardSelected(index));
         }
         selectPanel.SetActive(true);
@@ -288,21 +295,55 @@ public class RewardModal : MonoBehaviour
     private void OnCardSelected(int index)
     {
         if (handController == null || bm == null) return;
-        string result;
         if (selectingUpgrade)
         {
-            result = handController.UpgradeCardAt(index);
-            if (result == null) return;
-            bm.TrySpendGold(UpgradePrice);
+            selectedCardIndex = index;
+            OpenUpgradeChoice();
+            return;
         }
-        else
-        {
-            result = handController.RemoveCardAt(index);
-            if (result == null) return;
-            bm.TrySpendGold(RemovePrice);
-        }
+        string result = handController.RemoveCardAt(index);
+        if (result == null) return;
+        bm.TrySpendGold(RemovePrice);
         if (selectPanel != null) selectPanel.SetActive(false);
         AfterPurchase($"{result} (残り {bm.Gold}G)");
+    }
+
+    // 強化内容 (特性) を選ぶ段階。選んだ特性の強化版 (＋) になる
+    private void OpenUpgradeChoice()
+    {
+        inChoiceStep = true;
+        if (selectTitleText != null) selectTitleText.text = "強化内容を選ぶ";
+        for (int i = selectGrid.childCount - 1; i >= 0; i--)
+            Destroy(selectGrid.GetChild(i).gameObject);
+
+        TMP_FontAsset font = addCardButtonText != null ? addCardButtonText.font
+            : (titleText != null ? titleText.font : null);
+        AddChoiceButton(font, "重撃＋\nダメージ×2.5 / GCD+0.5秒", CardTrait.Heavy);
+        AddChoiceButton(font, "連撃＋\nダメージ×0.8 / GCD 0.1秒", CardTrait.Rapid);
+        AddChoiceButton(font, "時読み＋\n敵の攻撃を3秒遅らせる", CardTrait.Time);
+    }
+
+    private void AddChoiceButton(TMP_FontAsset font, string label, CardTrait trait)
+    {
+        Button button = CreateButton(selectGrid, label, font, 24);
+        button.onClick.AddListener(() => OnUpgradeChosen(trait));
+    }
+
+    private void OnUpgradeChosen(CardTrait trait)
+    {
+        if (handController == null || bm == null) return;
+        string result = handController.UpgradeCardAt(selectedCardIndex, trait);
+        if (result == null) return;
+        bm.TrySpendGold(UpgradePrice);
+        if (selectPanel != null) selectPanel.SetActive(false);
+        AfterPurchase($"{result} (残り {bm.Gold}G)");
+    }
+
+    private void OnSelectCancel()
+    {
+        // 強化内容の選択中はカード一覧へ戻る。それ以外は閉じる (無課金)
+        if (inChoiceStep) OpenCardSelect(true);
+        else if (selectPanel != null) selectPanel.SetActive(false);
     }
 
     private void HidePanel()

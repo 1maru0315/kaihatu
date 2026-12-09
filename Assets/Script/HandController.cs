@@ -1,5 +1,7 @@
 ﻿using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 // ============================================================
@@ -225,11 +227,58 @@ public class HandController : MonoBehaviour
         return index >= 0 && index < deckRecipe.Count && !deckRecipe[index].upgraded;
     }
 
-    // 選んだ1枚を強化する
-    public string UpgradeCardAt(int index)
+    // 選んだ1枚を、選んだ特性で強化する (ショップ用)。
+    // 特性なし -> その特性に目覚める / 同じ特性 -> 強化版 / 別の特性 -> 付け替え。
+    // いずれも強化版 (＋) の性能になる。
+    public string UpgradeCardAt(int index, CardTrait chosenTrait)
     {
-        if (!CanUpgradeAt(index)) return null;
-        return UpgradeInstance(deckRecipe[index]);
+        if (!CanUpgradeAt(index) || chosenTrait == CardTrait.None) return null;
+        CardInstance target = deckRecipe[index];
+        string colorName = ColorName(target.data);
+        string result;
+        if (target.trait == CardTrait.None)
+            result = $"{colorName}カードが「{TraitLabel(chosenTrait)}＋」に目覚めた！";
+        else if (target.trait == chosenTrait)
+            result = $"「{TraitLabel(chosenTrait)}」の{colorName}カードが強化された！";
+        else
+            result = $"{colorName}カードの特性が「{TraitLabel(target.trait)}」から「{TraitLabel(chosenTrait)}＋」に変わった！";
+        target.trait = chosenTrait;
+        target.upgraded = true;
+        Debug.Log($"[Hand] カード強化: {result}");
+        return result;
+    }
+
+    // デッキ各カードの効果説明 (カード名一覧と同順。効果が無ければ空文字)
+    public List<string> GetDeckEffectDescriptions()
+    {
+        if (!recipeBuilt) BuildRecipe();
+        var list = new List<string>();
+        foreach (CardInstance inst in deckRecipe) list.Add(EffectDescription(inst));
+        return list;
+    }
+
+    // カードの効果説明 (ホバー表示用)
+    private string EffectDescription(CardInstance inst)
+    {
+        if (inst == null || inst.data == null) return "";
+        var lines = new List<string>();
+        switch (inst.trait)
+        {
+            case CardTrait.Heavy:
+                lines.Add(inst.upgraded ? "重撃＋：ダメージ×2.5、GCD+0.5秒" : "重撃：ダメージ×2、GCD+0.5秒");
+                break;
+            case CardTrait.Rapid:
+                lines.Add(inst.upgraded ? "連撃＋：ダメージ×0.8、GCD 0.1秒" : "連撃：ダメージ×0.6、GCD 0.2秒");
+                break;
+            case CardTrait.Time:
+                lines.Add(inst.upgraded ? "時読み＋：敵の次の攻撃を3秒遅らせる" : "時読み：敵の次の攻撃を2秒遅らせる");
+                break;
+        }
+        if (inst.data.cardColor == CardColor.White)
+            lines.Add("白：どの色とも連鎖する万能カード");
+        if (inst.data.isLinkCard)
+            lines.Add("∞リンク：4連鎖目のバースト威力が高い");
+        return string.Join("\n", lines);
     }
 
     // 選んだ1枚を削除する (デッキが8枚以下なら削除できない)
@@ -400,6 +449,7 @@ public class HandController : MonoBehaviour
             if (slotViews[i] == null) continue;
             CardInstance inst = i < hand.Length ? hand[i] : null;
             slotViews[i].Setup(inst?.data, i);
+            // 戦闘中のホバー表示は邪魔になるため出さない (効果はデッキ確認で見る)
         }
 
         if (nextView != null)
@@ -446,8 +496,10 @@ public class HandController : MonoBehaviour
                 else
                 {
                     // 特性名を常時表示し、繋がるカードには LINK を併記する (強化済みは ＋)
+                    // ∞リンクカードは強化しても ∞ 表示を残す
                     string label = TraitLabel(inst.trait);
                     if (inst.upgraded && inst.trait != CardTrait.None) label += "＋";
+                    if (card.isLinkCard) label = string.IsNullOrEmpty(label) ? "∞" : "∞ " + label;
                     if (bm.WouldChain(card) && bm.ChainPips > 0)
                         label = string.IsNullOrEmpty(label) ? "LINK" : label + " LINK";
                     slotViews[i].SetLabel(label);
@@ -471,5 +523,91 @@ public class HandController : MonoBehaviour
             case CardTrait.Time: return "時読み";
             default: return "";
         }
+    }
+}
+
+// ============================================================
+// カードの効果ホバー表示: カーソルを合わせると効果説明を出す。
+// ショップの選択ボタンで使う (戦闘中の手札では出さない)。
+// ============================================================
+public class CardHoverTooltip : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+{
+    public string tooltipText;
+    public bool followMouse; // ツールチップ本体側だけ true
+
+    private static GameObject panel;
+    private static TextMeshProUGUI panelText;
+
+    public void OnPointerEnter(PointerEventData eventData)
+    {
+        if (!string.IsNullOrEmpty(tooltipText)) Show(tooltipText);
+    }
+
+    public void OnPointerExit(PointerEventData eventData)
+    {
+        Hide();
+    }
+
+    private void Update()
+    {
+        if (!followMouse || panel == null || !panel.activeSelf) return;
+        RectTransform rect = panel.GetComponent<RectTransform>();
+        Vector3 pos = Input.mousePosition + new Vector3(0f, 80f, 0f);
+        pos.x = Mathf.Clamp(pos.x, 230f, Screen.width - 230f);
+        pos.y = Mathf.Clamp(pos.y, 60f, Screen.height - 60f);
+        rect.position = pos;
+    }
+
+    private static void Show(string text)
+    {
+        EnsurePanel();
+        if (panel == null) return;
+        panelText.text = text;
+        panel.SetActive(true);
+        panel.transform.SetAsLastSibling();
+    }
+
+    private static void Hide()
+    {
+        if (panel != null) panel.SetActive(false);
+    }
+
+    private static void EnsurePanel()
+    {
+        if (panel != null) return;
+        // 一番手前のCanvasに置く (デッキ確認パネルより前に出すため)
+        Canvas canvas = null;
+        foreach (Canvas candidate in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+        {
+            if (!candidate.isRootCanvas) continue;
+            if (canvas == null || candidate.sortingOrder >= canvas.sortingOrder) canvas = candidate;
+        }
+        if (canvas == null) return;
+
+        panel = new GameObject("CardTooltip", typeof(RectTransform), typeof(Image));
+        panel.transform.SetParent(canvas.transform, false);
+        RectTransform rect = panel.GetComponent<RectTransform>();
+        rect.sizeDelta = new Vector2(460f, 100f);
+        Image image = panel.GetComponent<Image>();
+        image.color = new Color(0f, 0f, 0f, 0.85f);
+        image.raycastTarget = false;
+
+        GameObject textObject = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+        textObject.transform.SetParent(panel.transform, false);
+        RectTransform textRect = textObject.GetComponent<RectTransform>();
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = new Vector2(12f, 8f);
+        textRect.offsetMax = new Vector2(-12f, -8f);
+        panelText = textObject.GetComponent<TextMeshProUGUI>();
+        TextMeshProUGUI sample = FindAnyObjectByType<TextMeshProUGUI>();
+        if (sample != null) panelText.font = sample.font;
+        panelText.fontSize = 26;
+        panelText.alignment = TextAlignmentOptions.Center;
+        panelText.color = Color.white;
+        panelText.raycastTarget = false;
+
+        panel.AddComponent<CardHoverTooltip>().followMouse = true;
+        panel.SetActive(false);
     }
 }
